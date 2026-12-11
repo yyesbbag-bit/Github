@@ -1,3 +1,4 @@
+
 name: Build Roblox Animation Uploader APK
 
 on:
@@ -23,13 +24,13 @@ jobs:
           mkdir extracted
           ZIP=$(find . -maxdepth 1 -type f -iname '*.zip' | head -n 1)
           if [ -z "$ZIP" ]; then
-            echo "No project ZIP found in repository root"
+            echo "No project ZIP found"
             exit 1
           fi
           unzip "$ZIP" -d extracted
           PROJECT=$(find extracted -name pubspec.yaml -print -quit)
           if [ -z "$PROJECT" ]; then
-            echo "Flutter project not found in ZIP"
+            echo "Flutter project not found"
             exit 1
           fi
           echo "PROJECT_DIR=$(dirname "$PROJECT")" >> "$GITHUB_ENV"
@@ -40,9 +41,41 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Generate Android files
+      - name: Generate Android project
         working-directory: ${{ env.PROJECT_DIR }}
         run: flutter create . --platforms=android
+
+      - name: Install Android SDK 36
+        run: |
+          sdkmanager --install "platforms;android-36"
+          yes | sdkmanager --licenses
+
+      - name: Set compile SDK to 36
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          files = [
+              Path("android/app/build.gradle.kts"),
+              Path("android/app/build.gradle")
+          ]
+          for p in files:
+              if p.exists():
+                  s = p.read_text()
+                  s = s.replace(
+                      "compileSdk = flutter.compileSdkVersion",
+                      "compileSdk = 36"
+                  )
+                  s = s.replace(
+                      "compileSdk flutter.compileSdkVersion",
+                      "compileSdk 36"
+                  )
+                  p.write_text(s)
+                  print("Updated", p)
+                  break
+          else:
+              raise SystemExit("Could not find Android app Gradle file")
+          PY
 
       - name: Install dependencies
         working-directory: ${{ env.PROJECT_DIR }}
@@ -57,4 +90,5 @@ jobs:
         with:
           name: Roblox-Animation-Uploader
           path: ${{ env.PROJECT_DIR }}/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
           
