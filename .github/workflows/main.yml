@@ -17,25 +17,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Find and extract project ZIP
+      - name: Extract project ZIP
         run: |
           sudo apt-get update
           sudo apt-get install -y unzip
           mkdir extracted
-          ZIP=$(find . -maxdepth 1 -type f -iname '*.zip' | head -n 1)
-          if [ -z "$ZIP" ]; then
-            echo "No project ZIP found"
-            exit 1
-          fi
+          ZIP=$(find . -maxdepth 1 -iname '*.zip' -type f | head -n 1)
+          test -n "$ZIP" || exit 1
           unzip "$ZIP" -d extracted
           PROJECT=$(find extracted -name pubspec.yaml -print -quit)
-          if [ -z "$PROJECT" ]; then
-            echo "Flutter project not found"
-            exit 1
-          fi
+          test -n "$PROJECT" || exit 1
           echo "PROJECT_DIR=$(dirname "$PROJECT")" >> "$GITHUB_ENV"
 
-      - name: Set up Flutter
+      - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -48,35 +42,38 @@ jobs:
       - name: Install Android SDK 36
         run: |
           SDKMANAGER=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}" -name sdkmanager -type f | head -n 1)
-          if [ -z "$SDKMANAGER" ]; then
-            echo "sdkmanager not found"
-            exit 1
-          fi
-          echo "Using $SDKMANAGER"
+          test -n "$SDKMANAGER" || exit 1
           yes | "$SDKMANAGER" --licenses
           "$SDKMANAGER" "platforms;android-36"
 
-      - name: Set compile SDK to 36
+      - name: Force compile SDK 36
         working-directory: ${{ env.PROJECT_DIR }}
         run: |
           python3 - <<'PY'
           from pathlib import Path
+          import re
+
           p = Path("android/app/build.gradle.kts")
-          if p.exists():
-              s = p.read_text().replace(
-                  "compileSdk = flutter.compileSdkVersion",
-                  "compileSdk = 36"
-              )
-              p.write_text(s)
-          else:
+          if not p.exists():
               p = Path("android/app/build.gradle")
-              if not p.exists():
-                  raise SystemExit("Gradle file not found")
-              s = p.read_text().replace(
-                  "compileSdk flutter.compileSdkVersion",
-                  "compileSdk 36"
-              )
-              p.write_text(s)
+
+          if not p.exists():
+              raise SystemExit("Gradle file missing")
+
+          content = p.read_text()
+          replacement = "compileSdk = 36" if p.suffix == ".kts" else "compileSdk 36"
+
+          updated, count = re.subn(
+              r"(?m)^(\s*)compileSdk\s*(?:=\s*)?.*$",
+              lambda m: m.group(1) + replacement,
+              content
+          )
+
+          if count == 0:
+              raise SystemExit("compileSdk setting not found")
+
+          p.write_text(updated)
+          print(p.read_text())
           PY
 
       - name: Install dependencies
